@@ -4,7 +4,7 @@
 //
 // Wires together input, menus, level selection, gameplay, camera,
 // timer, enemies, collectibles, world text, boss encounters, combat,
-// audio, rendering, story sequences, campaign statistics, and the game loop.
+// audio, rendering, story sequences, and the game loop.
 //
 // Individual systems and entities contain their own game logic.
 
@@ -78,25 +78,6 @@ const ENDING_STORY =
 const FUTURE_UPDATES_TEXT =
   '*Future updates will add more levels and enemies, and expand the storyline';
 
-// Formats elapsed seconds as MM:SS.HH.
-function formatElapsedTime(seconds) {
-  const totalHundredths = Math.floor(
-    Math.max(0, seconds) * 100
-  );
-
-  const minutes = Math.floor(totalHundredths / 6000);
-  const remainingSeconds = Math.floor(
-    (totalHundredths % 6000) / 100
-  );
-  const hundredths = totalHundredths % 100;
-
-  return (
-    `${String(minutes).padStart(2, '0')}:` +
-    `${String(remainingSeconds).padStart(2, '0')}.` +
-    `${String(hundredths).padStart(2, '0')}`
-  );
-}
-
 // Defeated screen button positions.
 const DEFEATED_BUTTONS = [
   {
@@ -134,26 +115,6 @@ const VICTORY_BUTTONS = [
     width: 240,
     height: 48,
     action: 'MAP',
-  },
-];
-
-// Buttons displayed after completing the final level.
-const FINAL_VICTORY_BUTTONS = [
-  {
-    label: 'LEVEL MAP',
-    x: 90,
-    y: 380,
-    width: 280,
-    height: 46,
-    action: 'MAP',
-  },
-  {
-    label: 'RETURN TO MAIN MENU',
-    x: 430,
-    y: 380,
-    width: 280,
-    height: 46,
-    action: 'MENU',
   },
 ];
 
@@ -244,38 +205,6 @@ async function init() {
   const options = new OptionsMenu(audio);
   const credits = new CreditsScreen();
   const howToPlay = new HowToPlayScreen();
-
-  // -----------------------------------------------------------
-  // CAMPAIGN STATISTICS
-  // -----------------------------------------------------------
-
-  // Statistics persist while progressing between levels.
-  //
-  // Each completed level stores its own successful completion
-  // time and coin total. Replaying a level replaces that result.
-  //
-  // Deaths accumulate across the entire campaign.
-  const campaignStats = {
-    levelTimes: {},
-    levelCoins: {},
-    deaths: 0,
-  };
-
-  function resetCampaignStats() {
-    campaignStats.levelTimes = {};
-    campaignStats.levelCoins = {};
-    campaignStats.deaths = 0;
-  }
-
-  function getCampaignTotalTime() {
-    return Object.values(campaignStats.levelTimes)
-      .reduce((total, time) => total + time, 0);
-  }
-
-  function getCampaignTotalCoins() {
-    return Object.values(campaignStats.levelCoins)
-      .reduce((total, coins) => total + coins, 0);
-  }
 
   // -----------------------------------------------------------
   // CHEAT CODE STATE
@@ -464,6 +393,19 @@ async function init() {
   let camera;
   let timer;
 
+  // Applies the PENGUIN cheat to the current player.
+  // Infinite health prevents ordinary damage from depleting health.
+  // Infinite lives allow retries without consuming lives.
+  function applyPenguinCheat() {
+    if (!cheatEnabled || !player) return;
+
+    player.infiniteLives = true;
+    player.lives = Infinity;
+
+    player.maxHealth = Infinity;
+    player.health = Infinity;
+  }
+
   // Loads the selected level and creates its gameplay systems.
   // Images are loaded only once and reused between levels.
   async function startGame(levelNumber = 1) {
@@ -537,11 +479,8 @@ async function init() {
 
     player = new Player(spawnX, spawnY, audio);
 
-    // Apply the PENGUIN cheat to every newly created player.
-    if (cheatEnabled) {
-      player.infiniteLives = true;
-      player.lives = Infinity;
-    }
+    // Apply infinite health and lives when the cheat is active.
+    applyPenguinCheat();
 
     // Create enemies from the Tiled enemy spawn objects.
     enemyManager = new EnemyManager(
@@ -593,12 +532,8 @@ async function init() {
     // Lives are intentionally preserved by Player.respawn().
     player.respawn();
 
-    // Reapply infinite lives in case the player was recreated
-    // or the cheat was activated before this level began.
-    if (cheatEnabled) {
-      player.infiniteLives = true;
-      player.lives = Infinity;
-    }
+    // Restore infinite health and lives after retrying or restarting.
+    applyPenguinCheat();
 
     // Reset the boss encounter and remove any remaining cage tiles.
     bossEncounterManager?.reset(player, tilemap);
@@ -620,7 +555,6 @@ async function init() {
     }
 
     // Reset the level timer.
-    // Only the final successful attempt will be recorded.
     timer.reset();
 
     defeatedMouseClicked = false;
@@ -748,12 +682,6 @@ async function init() {
       const selection = menu.update();
 
       if (selection === 'START GAME') {
-        // Starting a new campaign resets its statistics.
-        // This happens here rather than inside startGame(), so
-        // returning to the Level Map and selecting a level does
-        // not accidentally erase the existing campaign results.
-        resetCampaignStats();
-
         levelSelectMouseClicked = false;
 
         if (!openingStoryHasPlayed) {
@@ -947,8 +875,9 @@ async function init() {
       }
 
       // Victory screen.
+      // Level 3 only displays the Level Map button.
       const victoryButtons = currentLevelNumber === 3
-        ? FINAL_VICTORY_BUTTONS
+        ? [VICTORY_BUTTONS[1]]
         : VICTORY_BUTTONS;
 
       const selectedButton = getButtonAtMouse(
@@ -957,8 +886,8 @@ async function init() {
 
       if (!selectedButton) return;
 
-      // Do not allow the Level Map or Main Menu buttons to be
-      // activated until the Level 3 ending text has finished.
+      // Do not allow the Level Map button to be activated until
+      // the Level 3 ending text has finished appearing.
       if (
         currentLevelNumber === 3 &&
         endingCharactersShown < ENDING_STORY.length
@@ -971,13 +900,6 @@ async function init() {
       } else if (selectedButton.action === 'MAP') {
         currentState = 'levelSelect';
         levelSelectMouseClicked = false;
-      } else if (selectedButton.action === 'MENU') {
-        currentState = 'menu';
-
-        audio.playTrack('menu');
-
-        // Prevent the victory-screen click from selecting a menu option.
-        menu.clearInput();
       }
 
       return;
@@ -1108,16 +1030,6 @@ async function init() {
         player.x >= tilemap.widthPx &&
         bossAllowsExit
       ) {
-        // Save the successful completion result for this level.
-        // Failed attempts and retries do not contribute to the time.
-        //
-        // Replaying a level replaces its previous successful result.
-        campaignStats.levelTimes[currentLevelNumber] =
-          timer.elapsed;
-
-        campaignStats.levelCoins[currentLevelNumber] =
-          collectibleManager.coinCount;
-
         // Completing a level unlocks the next one.
         unlockNextLevel(currentLevelNumber);
 
@@ -1160,11 +1072,8 @@ async function init() {
     // Update enemies and resolve combat.
     enemyManager.update(dt, tilemap, player);
 
-    // Record a death exactly once when the player enters the dying state.
-    // The timer resets so failed attempts do not contribute to the
-    // eventual successful completion time.
+    // Reset the timer once when the player enters the death state.
     if (wasAlive && player.state === 'dying') {
-      campaignStats.deaths += 1;
       timer.reset();
     }
 
@@ -1611,18 +1520,15 @@ async function init() {
         ? 'JOURNEY COMPLETE!'
         : 'LEVEL COMPLETE!',
       CANVAS_WIDTH / 2,
-      isFinalLevel ? 95 : 135
+      isFinalLevel ? 105 : 135
     );
 
     if (isFinalLevel) {
-      // -------------------------------------------------------
-      // ENDING STORY
-      // -------------------------------------------------------
-
+      // Final story.
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
 
-      ctx.font = `17px "${TIMER_FONT_NAME}"`;
+      ctx.font = `18px "${TIMER_FONT_NAME}"`;
       ctx.fillStyle = '#cccccc';
 
       const visibleEnding = ENDING_STORY.slice(
@@ -1633,85 +1539,42 @@ async function init() {
       drawWrappedText(
         visibleEnding,
         55,
-        145,
+        165,
         CANVAS_WIDTH - 110,
-        22
+        25
       );
 
-      // -------------------------------------------------------
-      // CAMPAIGN STATISTICS
-      // -------------------------------------------------------
-
-      const missingTime = '--:--.--';
-
-      const level1Time =
-        campaignStats.levelTimes[1] !== undefined
-          ? formatElapsedTime(campaignStats.levelTimes[1])
-          : missingTime;
-
-      const level2Time =
-        campaignStats.levelTimes[2] !== undefined
-          ? formatElapsedTime(campaignStats.levelTimes[2])
-          : missingTime;
-
-      const level3Time =
-        campaignStats.levelTimes[3] !== undefined
-          ? formatElapsedTime(campaignStats.levelTimes[3])
-          : missingTime;
-
-      const statistics = [
-        `TOTAL COINS: ${getCampaignTotalCoins()}`,
-        `LEVEL TIMES:  L1 ${level1Time}   L2 ${level2Time}   L3 ${level3Time}`,
-        `TOTAL TIME: ${formatElapsedTime(getCampaignTotalTime())}`,
-        `DEATHS: ${campaignStats.deaths}`,
-      ];
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      ctx.font = `17px "${TIMER_FONT_NAME}"`;
-      ctx.fillStyle = '#aaaaaa';
-
-      statistics.forEach((statistic, index) => {
-        ctx.fillText(
-          statistic,
-          CANVAS_WIDTH / 2,
-          275 + index * 23
-        );
-      });
-
-      // -------------------------------------------------------
-      // FINAL VICTORY BUTTONS
-      // -------------------------------------------------------
+      // Final Level Map button.
+      const button = VICTORY_BUTTONS[1];
 
       if (endingCharactersShown >= ENDING_STORY.length) {
-        ctx.font = `20px "${TIMER_FONT_NAME}"`;
+        const hovered =
+          mouseX >= button.x &&
+          mouseX <= button.x + button.width &&
+          mouseY >= button.y &&
+          mouseY <= button.y + button.height;
 
-        for (const button of FINAL_VICTORY_BUTTONS) {
-          const hovered =
-            mouseX >= button.x &&
-            mouseX <= button.x + button.width &&
-            mouseY >= button.y &&
-            mouseY <= button.y + button.height;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `22px "${TIMER_FONT_NAME}"`;
 
-          ctx.fillStyle = hovered
-            ? '#ffffff'
-            : '#888888';
+        ctx.fillStyle = hovered
+          ? '#ffffff'
+          : '#888888';
 
-          if (hovered) {
-            ctx.fillText(
-              '>',
-              button.x + 16,
-              button.y + button.height / 2
-            );
-          }
-
+        if (hovered) {
           ctx.fillText(
-            button.label,
-            button.x + button.width / 2,
+            '>',
+            button.x + 25,
             button.y + button.height / 2
           );
         }
+
+        ctx.fillText(
+          button.label,
+          button.x + button.width / 2,
+          button.y + button.height / 2
+        );
       }
 
       // Future updates note, always visible at the bottom.
@@ -1724,7 +1587,7 @@ async function init() {
       ctx.fillText(
         FUTURE_UPDATES_TEXT,
         CANVAS_WIDTH / 2,
-        CANVAS_HEIGHT - 15
+        CANVAS_HEIGHT - 35
       );
     } else {
       // Ordinary level completion screen.
