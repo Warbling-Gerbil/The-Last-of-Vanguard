@@ -5,7 +5,8 @@
 // Responsibilities:
 // - Creates Dark Knights and Skeletons from Tiled enemy spawn markers.
 // - Updates enemy movement, AI, and animations.
-// - Checks player attacks against enemies.
+// - Checks player sword hitboxes against enemy hitboxes.
+// - Ensures each enemy can only be damaged once per player swing.
 // - Checks enemy attacks against the player.
 // - Removes enemies that have been marked dead or moved outside the level.
 // - Removes ordinary enemies outside the active boss arena.
@@ -32,6 +33,21 @@ const SKELETON_LEFT_TILE_ID = 11;
 const RAGE_KNIGHT_FADE_DURATION = 1.25;
 const OUT_OF_LEVEL_MARGIN = 128;
 
+// -----------------------------------------------------------
+// COLLISION
+// -----------------------------------------------------------
+
+function overlaps(a, b) {
+  if (!a || !b) return false;
+
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
 export class EnemyManager {
   constructor(enemySpawns, images, audio = null) {
     this.enemySpawns = enemySpawns || [];
@@ -40,6 +56,8 @@ export class EnemyManager {
 
     this.enemies = [];
     this.rageKnightsSpawned = false;
+
+    this.player = null;
 
     this.createEnemies();
   }
@@ -238,7 +256,23 @@ export class EnemyManager {
   // -----------------------------------------------------------
 
   checkPlayerAttacks() {
-    if (!this.player) return;
+    const player = this.player;
+
+    if (
+      !player ||
+      player.state !== 'alive' ||
+      typeof player.getAttackHitbox !== 'function' ||
+      typeof player.hasHitEnemy !== 'function' ||
+      typeof player.markAttackHit !== 'function'
+    ) {
+      return;
+    }
+
+    // Only enemies overlapping the player's actual sword
+    // hitbox can receive damage.
+    const attackHitbox = player.getAttackHitbox();
+
+    if (!attackHitbox) return;
 
     for (const enemy of this.enemies) {
       if (
@@ -250,10 +284,36 @@ export class EnemyManager {
         continue;
       }
 
-      // hasHitEnemy handles the player's existing attack-hit
-      // tracking, preventing repeated damage from one swing.
-      if (this.player.hasHitEnemy(enemy)) {
-        enemy.takeDamage(1);
+      // Do not damage the same enemy more than once
+      // during a single sword swing.
+      if (player.hasHitEnemy(enemy)) {
+        continue;
+      }
+
+      const enemyHitbox = {
+        x: enemy.x,
+        y: enemy.y,
+        width: enemy.width,
+        height: enemy.height,
+      };
+
+      if (!overlaps(attackHitbox, enemyHitbox)) {
+        continue;
+      }
+
+      // Skeleton.takeDamage() expects the attacking player.
+      // DarkKnight.takeDamage() expects a numeric damage amount.
+      let successfullyDamaged = false;
+
+      if (enemy instanceof Skeleton) {
+        successfullyDamaged = enemy.takeDamage(player);
+      } else {
+        successfullyDamaged = enemy.takeDamage(1);
+      }
+
+      // Record the hit only when damage was successfully applied.
+      if (successfullyDamaged) {
+        player.markAttackHit(enemy);
       }
     }
   }
@@ -276,13 +336,14 @@ export class EnemyManager {
 
       if (!attackHitbox) continue;
 
-      const overlapping =
-        attackHitbox.x < player.x + player.width &&
-        attackHitbox.x + attackHitbox.width > player.x &&
-        attackHitbox.y < player.y + player.height &&
-        attackHitbox.y + attackHitbox.height > player.y;
+      const playerHitbox = {
+        x: player.x,
+        y: player.y,
+        width: player.width,
+        height: player.height,
+      };
 
-      if (overlapping) {
+      if (overlaps(attackHitbox, playerHitbox)) {
         player.takeDamage();
         enemy.markAttackHit?.();
       }
@@ -310,7 +371,7 @@ export class EnemyManager {
         return false;
       }
 
-      // Keep defeated Dark Knight armor in the level.
+      // Keep defeated Dark Knight and Skeleton armor in the level.
       if (
         enemy.state === 'corpse' ||
         enemy.state === 'dying'
