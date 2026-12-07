@@ -532,9 +532,9 @@ async function init() {
     // Lives are intentionally preserved by Player.respawn().
     player.respawn();
 
-    // Restore infinite health and lives after retrying or restarting.
+        // Restore infinite health and lives after retrying or restarting.
     applyPenguinCheat();
-
+    
     // Reset the boss encounter and remove any remaining cage tiles.
     bossEncounterManager?.reset(player, tilemap);
 
