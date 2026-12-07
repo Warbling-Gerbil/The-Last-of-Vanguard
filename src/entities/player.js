@@ -119,14 +119,11 @@ export class Player {
     this.coyoteTimer = 0;
     this.jumpsUsed = 0;
 
-    // Health and lives are separate systems.
     this.maxHealth = MAX_HEALTH;
     this.health = MAX_HEALTH;
 
-    // Normal players start with three lives.
-    // The PENGUIN cheat can enable infinite lives.
-    this.infiniteLives = false;
-    this.lives = STARTING_LIVES;
+    this.infiniteLives = true;
+    this.lives = Infinity;
 
     this.state = 'alive';
     this.deathTimer = 0;
